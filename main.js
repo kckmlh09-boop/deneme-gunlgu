@@ -1,4 +1,5 @@
 import { CameraPreview } from '@capacitor-community/camera-preview';
+import { App } from '@capacitor/app';
 
 const DB_NAME = 'YanlisDefterimDB';
 const STORE_NAME = 'records';
@@ -19,15 +20,38 @@ let cameraMode = 'native';
 let activeExamType = 'TYT';
 let openedExamId = null;
 let selectedSubject = '';
+let screenHistory = [];
+let handlingBack = false;
 
 let workflowSubjects = [
   'Türkçe', 'Tarih', 'Coğrafya', 'Felsefe', 'Din Kültürü',
   'Matematik', 'Fizik', 'Kimya', 'Biyoloji'
 ];
 
-function show(id) {
+function show(id, { replace = false, fromBack = false } = {}) {
+  const current = document.querySelector('.screen.active')?.id;
+  if (!fromBack && current && current !== id) {
+    if (replace && screenHistory.length) screenHistory[screenHistory.length - 1] = id;
+    else screenHistory.push(current);
+    try { window.history.pushState({ screen: id }, ''); } catch {}
+  }
   document.querySelectorAll('.screen').forEach((screen) => screen.classList.remove('active'));
   $(id).classList.add('active');
+}
+
+async function handleBack() {
+  if (cameraOn) {
+    await stopCamera();
+    show('capture', { fromBack: true });
+    return;
+  }
+  if (screenHistory.length) {
+    const previous = screenHistory.pop();
+    show(previous, { fromBack: true });
+    return;
+  }
+  // Ana ekrandayken geri tuşu uygulamayı kapatmaz.
+  show('home', { fromBack: true });
 }
 
 function openDB() {
@@ -83,7 +107,7 @@ function renderExamList() {
   $('examList').innerHTML = filtered.length ? filtered.map((exam) => `
     <button class="exam exam-button" type="button" data-exam-id="${escapeHTML(exam.id)}">
       <span class="examTop"><span class="examName">${escapeHTML(exam.name)}</span><span class="examTag">${escapeHTML(exam.type || 'TYT')}</span></span>
-      <span class="examMeta">${questions.filter((q) => q.examId === exam.id).length} yanlış soru · ${new Date(exam.date).toLocaleDateString('tr-TR')}</span>
+      <span class="examMeta">${new Date(exam.date).toLocaleDateString('tr-TR')}</span>
     </button>`).join('')
     : `<div class="empty">${search ? 'Aramana uygun deneme bulunamadı.' : `${activeExamType} için henüz deneme yok.`}</div>`;
   $('examList').querySelectorAll('[data-exam-id]').forEach((button) => {
@@ -92,17 +116,9 @@ function renderExamList() {
 }
 
 function render() {
-  $('total').textContent = questions.length;
-  $('examCount').textContent = exams.length;
   $('tytExamCount').textContent = `${exams.filter((exam) => (exam.type || 'TYT') === 'TYT').length} deneme`;
   $('aytExamCount').textContent = `${exams.filter((exam) => exam.type === 'AYT').length} deneme`;
-  $('subjectCount').textContent = new Set(questions.map((q) => q.subject)).size;
   renderExamList();
-  const counts = {};
-  questions.forEach((q) => { counts[q.subject] = (counts[q.subject] || 0) + 1; });
-  $('statsBySubject').innerHTML = Object.keys(counts).length
-    ? Object.entries(counts).map(([subject, count]) => `<div class="exam"><span>${escapeHTML(subject)}</span><b style="float:right">${count}</b></div>`).join('')
-    : '<div class="empty">Yanlış ekledikçe burada görünecek.</div>';
 }
 
 function selectType(type) {
@@ -561,6 +577,19 @@ async function importBackup(file) {
 }
 
 // Main navigation and workflow
+// Keep the web history inside the app: browser/Android webview back navigates screens,
+// and pressing back on the home screen stays in the app instead of leaving it.
+window.addEventListener('popstate', async () => {
+  await handleBack();
+  window.history.pushState({ app: true }, '');
+});
+window.history.replaceState({ app: true }, '');
+window.history.pushState({ app: true }, '');
+
+// Capacitor's native Android back event is intercepted so the app is not exited.
+App.addListener('backButton', () => {
+  handleBack();
+});
 $('examSearch').addEventListener('input', renderExamList);
 $('browseTYT').addEventListener('click', () => { activeExamType = 'TYT'; $('typeExamsTitle').textContent = 'TYT denemelerim'; $('examSearch').value = ''; renderExamList(); show('typeExams'); });
 $('browseAYT').addEventListener('click', () => { activeExamType = 'AYT'; $('typeExamsTitle').textContent = 'AYT denemelerim'; $('examSearch').value = ''; renderExamList(); show('typeExams'); });
